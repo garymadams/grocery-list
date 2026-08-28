@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1c1917">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Grocery">
+  <title>Two-stage grocery list</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <style>
+    :root {
+      --bg: #f4efe6;
+      --ink: #1c1917;
+      --muted: #57534e;
+      --card: #fffdf8;
+      --line: #e7e0d4;
+      --todo: #0f766e;
+      --cart: #b45309;
+      --got: #44403c;
+      --danger: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.4 system-ui, sans-serif; }
+    body { max-width: 28rem; margin: 0 auto; padding: 0.75rem 0.75rem 6.5rem; }
+    h1 { font-size: 1.15rem; margin: 0.4rem 0 0.75rem; }
+    .sub { color: var(--muted); font-size: 0.85rem; margin: -0.4rem 0 1rem; }
+    form.add { display: grid; grid-template-columns: 1fr auto; gap: 0.4rem; margin-bottom: 1rem; }
+    form.add .row { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }
+    input, button, select {
+      font: inherit; border-radius: 0.7rem; border: 1px solid var(--line); padding: 0.7rem 0.8rem;
+    }
+    input { background: var(--card); color: var(--ink); width: 100%; }
+    button { background: var(--ink); color: #fafaf9; font-weight: 650; }
+    button.ghost { background: var(--card); color: var(--ink); }
+    button.small { padding: 0.45rem 0.65rem; font-size: 0.85rem; }
+    button.warn { background: var(--danger); }
+    button:disabled { opacity: 0.4; }
+    h2 { font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 1.1rem 0 0.4rem; }
+    ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.45rem; }
+    li.item {
+      background: var(--card); border: 1px solid var(--line); border-radius: 0.9rem;
+      padding: 0.65rem; display: grid; grid-template-columns: 1fr auto; gap: 0.4rem; align-items: center;
+    }
+    .name { font-weight: 650; }
+    .meta { font-size: 0.8rem; color: var(--muted); }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.3rem; justify-content: flex-end; }
+    .empty { color: var(--muted); font-size: 0.9rem; padding: 0.4rem 0.1rem; }
+    .bar {
+      position: fixed; left: 0; right: 0; bottom: 0; max-width: 28rem; margin: 0 auto;
+      background: var(--bg); border-top: 1px solid var(--line); padding: 0.55rem 0.75rem calc(0.55rem + env(safe-area-inset-bottom));
+      display: flex; gap: 0.4rem;
+    }
+    .bar button { flex: 1; }
+    dialog { border: 0; border-radius: 1rem; padding: 1rem; width: min(22rem, calc(100% - 2rem)); background: var(--card); color: var(--ink); }
+    dialog::backdrop { background: rgba(28,25,23,0.45); }
+    dialog menu { display: flex; gap: 0.4rem; justify-content: flex-end; padding: 0; margin: 0.8rem 0 0; }
+    .advance { background: var(--todo); }
+    li.cart .advance { background: var(--cart); }
+  </style>
+</head>
+<body>
+  <h1>Two-stage grocery list</h1>
+  <p class="sub">First tap puts it in the cart. Second tap means you actually have it. Nothing vanishes early.</p>
+  <form class="add" id="add-form">
+    <input id="name" name="name" autocomplete="off" placeholder="Add an item" required>
+    <button type="submit">Add</button>
+    <div class="row">
+      <input id="qty" name="qty" placeholder="Qty (optional)">
+      <input id="aisle" name="aisle" placeholder="Aisle (optional)">
+    </div>
+  </form>
+  <h2>To get <span id="todo-count"></span></h2>
+  <ul id="todo-list"></ul>
+  <p class="empty" id="todo-empty">Nothing to get yet.</p>
+  <h2>In the cart <span id="cart-count"></span></h2>
+  <ul id="cart-list"></ul>
+  <p class="empty" id="cart-empty">Cart is empty. Tap an item when you pick it up.</p>
+  <h2>Got it <span id="bought-count"></span></h2>
+  <ul id="bought-list"></ul>
+  <p class="empty" id="bought-empty">Bought items land here until you start a new shop.</p>
+  <div class="bar">
+    <button class="ghost" id="undo" type="button" disabled>Undo</button>
+    <button class="ghost" id="new-shop" type="button">New shop</button>
+  </div>
+  <dialog id="edit-dialog">
+    <form id="edit-form">
+      <input id="edit-name" required>
+      <div class="row" style="display:grid;grid-template-columns:1fr 1fr;gap:0.4rem;margin-top:0.4rem">
+        <input id="edit-qty" placeholder="Qty">
+        <input id="edit-aisle" placeholder="Aisle">
+      </div>
+      <menu>
+        <button class="ghost" type="button" id="edit-cancel">Cancel</button>
+        <button type="submit">Save</button>
+      </menu>
+    </form>
+  </dialog>
+  <script>
+    const KEY = "two-stage-grocery-v1";
+    const $ = (id) => document.getElementById(id);
+    let state = { items: [], history: [] };
+    let editingId = null;
+
+    function load() {
+      try {
+        const raw = localStorage.getItem(KEY);
+        if (raw) state = { items: [], history: [], ...JSON.parse(raw) };
+      } catch {}
+    }
+    function save() {
+      localStorage.setItem(KEY, JSON.stringify({ items: state.items, history: state.history.slice(-20) }));
+    }
+    function uid() { return Math.random().toString(36).slice(2, 10); }
+    function snapshot() { return JSON.parse(JSON.stringify(state.items)); }
+    function pushHist() {
+      state.history.push(snapshot());
+      if (state.history.length > 20) state.history.shift();
+    }
+
+    function itemEl(item) {
+      const li = document.createElement("li");
+      li.className = "item " + item.stage;
+      const meta = [item.qty, item.aisle].filter(Boolean).join(" · ");
+      const primary = item.stage === "todo" ? "In cart" : item.stage === "cart" ? "Got it" : "Back to list";
+      li.innerHTML = `
+        <div>
+          <div class="name"></div>
+          <div class="meta"></div>
+        </div>
+        <div class="actions">
+          <button type="button" class="small advance" data-act="advance"></button>
+          <button type="button" class="small ghost" data-act="up">Up</button>
+          <button type="button" class="small ghost" data-act="down">Down</button>
+          <button type="button" class="small ghost" data-act="edit">Edit</button>
+          <button type="button" class="small ghost" data-act="del">Del</button>
+        </div>`;
+      li.querySelector(".name").textContent = item.name;
+      li.querySelector(".meta").textContent = meta;
+      li.querySelector("[data-act=advance]").textContent = primary;
+      li.addEventListener("click", (e) => {
+        const btn = e.target.closest("button");
+        if (!btn) return;
+        const act = btn.dataset.act;
+        if (act === "advance") advance(item.id);
+        if (act === "up") move(item.id, -1);
+        if (act === "down") move(item.id, 1);
+        if (act === "edit") openEdit(item.id);
+        if (act === "del") remove(item.id);
+      });
+      return li;
+    }
+
+    function render() {
+      const groups = { todo: $("todo-list"), cart: $("cart-list"), bought: $("bought-list") };
+      Object.values(groups).forEach((ul) => ul.innerHTML = "");
+      const counts = { todo: 0, cart: 0, bought: 0 };
+      state.items.forEach((item) => {
+        counts[item.stage]++;
+        groups[item.stage].appendChild(itemEl(item));
+      });
+      $("todo-count").textContent = counts.todo ? "(" + counts.todo + ")" : "";
+      $("cart-count").textContent = counts.cart ? "(" + counts.cart + ")" : "";
+      $("bought-count").textContent = counts.bought ? "(" + counts.bought + ")" : "";
+      $("todo-empty").hidden = counts.todo > 0;
+      $("cart-empty").hidden = counts.cart > 0;
+      $("bought-empty").hidden = counts.bought > 0;
+      $("undo").disabled = state.history.length === 0;
+    }
+
+    function advance(id) {
+      pushHist();
+      const item = state.items.find((i) => i.id === id);
+      if (!item) return;
+      item.stage = item.stage === "todo" ? "cart" : item.stage === "cart" ? "bought" : "todo";
+      save(); render();
+    }
+    function remove(id) {
+      pushHist();
+      state.items = state.items.filter((i) => i.id !== id);
+      save(); render();
+    }
+    function move(id, dir) {
+      const idx = state.items.findIndex((i) => i.id === id);
+      const item = state.items[idx];
+      const same = state.items.map((it, i) => ({ it, i })).filter((x) => x.it.stage === item.stage);
+      const pos = same.findIndex((x) => x.it.id === id);
+      const swap = same[pos + dir];
+      if (!swap) return;
+      pushHist();
+      const j = swap.i;
+      [state.items[idx], state.items[j]] = [state.items[j], state.items[idx]];
+      save(); render();
+    }
+    function openEdit(id) {
+      const item = state.items.find((i) => i.id === id);
+      if (!item) return;
+      editingId = id;
+      $("edit-name").value = item.name;
+      $("edit-qty").value = item.qty || "";
+      $("edit-aisle").value = item.aisle || "";
+      $("edit-dialog").showModal();
+    }
+
+    $("add-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = $("name").value.trim();
+      if (!name) return;
+      pushHist();
+      state.items.push({
+        id: uid(),
+        name,
+        qty: $("qty").value.trim(),
+        aisle: $("aisle").value.trim(),
+        stage: "todo",
+      });
+      $("add-form").reset();
+      $("name").focus();
+      save(); render();
+    });
+    $("edit-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const item = state.items.find((i) => i.id === editingId);
+      if (item) {
+        pushHist();
+        item.name = $("edit-name").value.trim();
+        item.qty = $("edit-qty").value.trim();
+        item.aisle = $("edit-aisle").value.trim();
+        save(); render();
+      }
+      $("edit-dialog").close();
+    });
+    $("edit-cancel").addEventListener("click", () => $("edit-dialog").close());
+    $("undo").addEventListener("click", () => {
+      const prev = state.history.pop();
+      if (!prev) return;
+      state.items = prev;
+      save(); render();
+    });
+    $("new-shop").addEventListener("click", () => {
+      if (!state.items.some((i) => i.stage === "bought")) return;
+      pushHist();
+      state.items = state.items.filter((i) => i.stage !== "bought");
+      save(); render();
+    });
+
+    load(); render();
+  </script>
+</body>
+</html>

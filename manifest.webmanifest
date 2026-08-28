@@ -1,0 +1,9 @@
+{
+  "name": "Two-stage grocery list",
+  "short_name": "Grocery",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#f4efe6",
+  "theme_color": "#1c1917",
+  "description": "First tap: in the cart. Second tap: you actually have it."
+}
